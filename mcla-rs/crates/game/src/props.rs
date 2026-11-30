@@ -252,7 +252,7 @@ impl Lod {
     pub fn now() -> Lod {
         let plant_angle = if PAUSED_DETAIL.load(std::sync::atomic::Ordering::Relaxed) { 0.9 } else { 1.0 };
         let night = f32::from_bits(PLANT_NIGHT.load(std::sync::atomic::Ordering::Relaxed));
-        Lod { draw: crate::hooks::draw_distance_scale().clamp(1.0, 4.0), detail: crate::hooks::detail_level_scale().clamp(1.0, 4.0), plant_angle, night }
+        Lod { draw: crate::hooks::draw_distance_scale().clamp(0.25, 4.0), detail: crate::hooks::detail_level_scale().clamp(0.25, 4.0), plant_angle, night }
     }
 }
 

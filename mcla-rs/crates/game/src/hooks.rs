@@ -831,8 +831,10 @@ pub const ROW_DOF: u8 = 68;
 pub const ROW_MOTION_BLUR: u8 = 69;
 /// OPTIONS > GAME > STICK DEAD ZONE (the port's own, DECISIONS.md D39)
 pub const ROW_STICK_DEAD: u8 = 76;
+/// The LOW VRAM row: a master switch for 2-3 GB VRAM PCs.
+pub const ROW_LOW_VRAM: u8 = 77;
 /// The render scales the DISPLAY row steps through (1.0 = native, the original's).
-const RENDER_SCALES: [f32; 5] = [1.0, 1.25, 1.5, 1.75, 2.0];
+const RENDER_SCALES: [f32; 7] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
 /// The frame-rate caps the page steps through (0 = none); a cap from the file that is not here is put in its place.
 const FPS_CAPS: [u32; 7] = [0, 30, 60, 120, 144, 165, 240];
 
@@ -910,6 +912,7 @@ pub fn display_value(row: u8) -> String {
         ROW_BLOOM => if d.bloom { "ON" } else { "OFF" }.to_string(),
         ROW_DOF => if d.dof { "ON" } else { "OFF" }.to_string(),
         ROW_MOTION_BLUR => if d.motion_blur { "ON" } else { "OFF" }.to_string(),
+        ROW_LOW_VRAM => if game_live().low_vram { "ON" } else { "OFF" }.to_string(),
         _ => String::new(),
     }
 }
@@ -938,8 +941,10 @@ pub fn aniso_16x() -> bool {
 }
 
 /// The render scale (`display.render_scale`, live; 1.0 = native). The scene is drawn at window x scale.
+/// Capped at 0.75 when `low_vram`.
 pub fn render_scale() -> f32 {
-    display().render_scale.clamp(0.5, 2.0)
+    let s = display().render_scale.clamp(0.5, 2.0);
+    if low_vram() { s.min(0.75) } else { s }
 }
 
 /// GitHub #33: a fullscreen that fell back to borderless (no swap chain on an exclusive-fullscreen window: DX12 always,
@@ -983,19 +988,36 @@ pub fn low_memory() -> bool {
     })
 }
 
-/// Shadow map side multiplier: 1 (the original's), 2 or 4.
+/// `game.low_vram`: for PCs with 2-3 GB of VRAM. Caps render scale at 0.75, draw distance/detail at 0.5x,
+/// keeps shadow maps at original size, disables bloom/depth-of-field/motion-blur and anti-aliasing.
+/// Read once at start (like `low_memory`); `MCLA_LOW_VRAM=1` is the same for tests.
+pub fn low_vram() -> bool {
+    static AT_START: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *AT_START.get_or_init(|| {
+        let on = get().is_some_and(|r| r.settings.game.low_vram) || std::env::var_os("MCLA_LOW_VRAM").is_some();
+        if on {
+            log::info!("low vram: on (render scale <= 0.75, draw/detail <= 0.5x, no post-process, no AA)");
+        }
+        on
+    })
+}
+
+/// Shadow map side multiplier: 1 (the original's), 2 or 4. Capped at 1 when `low_vram`.
 pub fn shadow_res_scale() -> u32 {
-    game_live().shadow_resolution.factor()
+    let base = game_live().shadow_resolution.factor();
+    if low_vram() { base.min(1) } else { base }
 }
 
-/// Draw distance multiplier (1.0 = the original's).
+/// Draw distance multiplier (1.0 = the original's). Capped at 0.5 when `low_vram`.
 pub fn draw_distance_scale() -> f32 {
-    game_live().draw_distance.factor()
+    let s = game_live().draw_distance.factor();
+    if low_vram() { s.min(0.5) } else { s }
 }
 
-/// Detail level multiplier (1.0 = the original's); 3.0 also keeps traffic cars at LOD 0.
+/// Detail level multiplier (1.0 = the original's); 3.0 also keeps traffic cars at LOD 0. Capped at 0.5 when `low_vram`.
 pub fn detail_level_scale() -> f32 {
-    game_live().detail_level.factor()
+    let s = game_live().detail_level.factor();
+    if low_vram() { s.min(0.5) } else { s }
 }
 
 /// The STICK DEAD ZONE row's text.
@@ -1021,6 +1043,24 @@ pub fn stick_dead_step(fwd: bool, round: bool) {
     set_game_live(g);
     crate::pads::set_stick_dead_zone(next);
     write_game_key("stick_dead_zone", mcla_config::toml::Value::Integer(next as i64));
+}
+
+/// LOW VRAM: `game.low_vram` toggled on/off. When on, render scale is capped at 0.75, draw distance/detail at 0.5x,
+/// shadow maps at original, bloom/depth-of-field/motion-blur and anti-aliasing are disabled. Written to
+/// `settings.toml` at once.
+pub fn low_vram_step(fwd: bool) {
+    let mut g = game_live();
+    g.low_vram = !g.low_vram;
+    let next = g.low_vram;
+    set_game_live(g);
+    write_game_key("low_vram", mcla_config::toml::Value::Boolean(next));
+    log::info!("performance page: game.low_vram = {} written", next);
+}
+
+/// The LOW VRAM row's text.
+pub fn low_vram_value() -> String {
+    let on = game_live().low_vram;
+    format!("{}{}", if on { crate::flash_ui::CHOICE } else { "" }, if on { "ON" } else { "OFF" })
 }
 
 /// Traffic cars at LOD 0 wherever the original draws them (the old HIGH-DETAIL TRAFFIC; folded into DETAIL LEVEL 3X).
@@ -1061,18 +1101,21 @@ fn write_game_key(key: &str, value: mcla_config::toml::Value) {
     }
 }
 
-/// Bloom on (`display.bloom`, live; ON = the original's). The renderer reads it.
+/// Bloom on (`display.bloom`, live; ON = the original's). Off when `low_vram`. The renderer reads it.
 pub fn bloom_on() -> bool {
+    if low_vram() { return false; }
     display().bloom
 }
 
-/// Depth of field on (`display.dof`, live; ON = the original's).
+/// Depth of field on (`display.dof`, live; ON = the original's). Off when `low_vram`.
 pub fn dof_on() -> bool {
+    if low_vram() { return false; }
     display().dof
 }
 
-/// Motion blur on (`display.motion_blur`, live; ON = the original's).
+/// Motion blur on (`display.motion_blur`, live; ON = the original's). Off when `low_vram`.
 pub fn motion_blur_on() -> bool {
+    if low_vram() { return false; }
     display().motion_blur
 }
 

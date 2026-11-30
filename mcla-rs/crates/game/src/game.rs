@@ -6520,7 +6520,7 @@ impl Game {
                         title = "PERFORMANCE".to_string();
                         let on = |b: bool| format!("{}{}", crate::flash_ui::CHOICE, if b { s("on", "ON") } else { s("G_Off", "OFF") });
                         // (settings.toml game.*, applied at once and written back - `hooks::display_step`; DETAIL LEVEL 3X folds in the old HIGH-DETAIL TRAFFIC)
-                        for (label, row) in [("SHADOW RESOLUTION", crate::hooks::ROW_SHADOW_RES), ("DRAW DISTANCE", crate::hooks::ROW_DRAW_DISTANCE), ("DETAIL LEVEL", crate::hooks::ROW_DETAIL_LEVEL)] {
+                        for (label, row) in [("SHADOW RESOLUTION", crate::hooks::ROW_SHADOW_RES), ("DRAW DISTANCE", crate::hooks::ROW_DRAW_DISTANCE), ("DETAIL LEVEL", crate::hooks::ROW_DETAIL_LEVEL), ("LOW VRAM", crate::hooks::ROW_LOW_VRAM)] {
                             items.push((label.to_string(), format!("{}{}", crate::flash_ui::CHOICE, crate::hooks::display_value(row)), Go::Page(row)));
                         }
                         // (settings.toml game.intro: the start-up sequence (boot.rs, next start) and the career's opening)
@@ -6768,6 +6768,7 @@ impl Game {
                         Some(Go::Page(53)) => self.opts.rear_view = !self.opts.rear_view,
                         Some(Go::Page(54)) => crate::hooks::intro_step(right),
                         Some(Go::Page(crate::hooks::ROW_STICK_DEAD)) => crate::hooks::stick_dead_step(right, false),
+                        Some(Go::Page(crate::hooks::ROW_LOW_VRAM)) => crate::hooks::low_vram_step(right),
                         Some(Go::Page(p)) if (crate::hooks::ROW_TEX_FILTER..=crate::hooks::ROW_MOTION_BLUR).contains(&p) => self.display_step = Some((p, right)),
                         _ => {}
                     }

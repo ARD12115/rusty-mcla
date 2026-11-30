@@ -119,11 +119,13 @@ words!(TexFilter { Original = "original", X16 = "16x" });
 // (shadow map size: the original's, or 2x / 4x its side)
 words!(ShadowRes { Original = "original", X2 = "2x", X4 = "4x" });
 // (draw distance and detail level: the original's, or a multiple)
-words!(Scale { Original = "original", X1_5 = "1.5x", X2 = "2x", X3 = "3x" });
+words!(Scale { Original = "original", X0_5 = "0.5x", X0_75 = "0.75x", X1_5 = "1.5x", X2 = "2x", X3 = "3x" });
 impl Scale {
     pub fn factor(self) -> f32 {
         match self {
             Scale::Original => 1.0,
+            Scale::X0_5 => 0.5,
+            Scale::X0_75 => 0.75,
             Scale::X1_5 => 1.5,
             Scale::X2 => 2.0,
             Scale::X3 => 3.0,
@@ -195,6 +197,9 @@ pub struct GameSettings {
     pub shadow_resolution: ShadowRes,
     pub draw_distance: Scale,
     pub detail_level: Scale,
+    /// for PCs with little VRAM (2-3 GB): caps render scale at 0.75, draw distance/detail at 0.5x,
+    /// shadow maps at original, disables bloom/depth-of-field/motion-blur and anti-aliasing
+    pub low_vram: bool,
     /// the extra stick dead zone in percent, 0 .. 50 in steps of 5 (the port's own, DECISIONS.md D39; 0 = the original's)
     pub stick_dead_zone: u32,
     /// the text language (string tables, subtitles), chosen in the launcher only (DECISIONS.md D49)
@@ -254,7 +259,7 @@ impl Default for Settings {
                 texture_filtering: TexFilter::Original,
                 backend: Backend::Auto,
             },
-            game: GameSettings { intro: Intro::Normal, shadow_resolution: ShadowRes::Original, draw_distance: Scale::Original, detail_level: Scale::Original, stick_dead_zone: 0, language: Language::English, player_name: String::new(), low_memory: false },
+            game: GameSettings { intro: Intro::Normal, shadow_resolution: ShadowRes::Original, draw_distance: Scale::Original, detail_level: Scale::Original, low_vram: false, stick_dead_zone: 0, language: Language::English, player_name: String::new(), low_memory: false },
             paths: Paths { data_dir: String::new(), screenshots: String::new() },
             launcher: LauncherSettings { language: String::new(), check_updates: true },
             extra: Table::new(),
