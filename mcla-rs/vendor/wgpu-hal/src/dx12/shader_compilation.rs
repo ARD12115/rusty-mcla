@@ -407,6 +407,7 @@ mod dxil_cache {
             && u32::from_le_bytes([bytes[24], bytes[25], bytes[26], bytes[27]]) as usize == bytes.len();
         if !whole {
             log::warn!("DXIL cache: {} is not a whole container, compiled again", path.display());
+            let _ = std::fs::remove_file(path);
             return None;
         }
         Some(bytes)

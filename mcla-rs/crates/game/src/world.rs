@@ -1696,8 +1696,8 @@ pub struct World {
     /// detail / far choice still from the LOD view
     stream_lock: Option<Vec3>,
     pub pending: hashbrown::HashSet<usize>,
-    tx: Sender<Result<CpuSector>>,
-    rx: Receiver<Result<CpuSector>>,
+    tx: Sender<(usize, Result<CpuSector>)>,
+    rx: Receiver<(usize, Result<CpuSector>)>,
     pub load_radius: f32,
     /// the city's "high LOD off" byte (City_SetHighLodEnable's; a GPS jump sets it above 750 m, `hudmap::HighLod`):
     /// while set every sector is drawn by its far model (F-39721 -> F-89177)
@@ -1768,7 +1768,7 @@ impl World {
                 Ok(list) => {
                     log::info!("far city: {} sector models, {} triangles", list.len(), list.iter().flat_map(|c| c.batches.iter()).map(|b| b.indices.len() / 3).sum::<usize>());
                     for cs in list {
-                        let _ = tx.send(Ok(cs));
+                        let _ = tx.send((cs.id, Ok(cs)));
                     }
                 }
                 Err(e) => log::warn!("far city: {:#}", e),
@@ -2035,7 +2035,11 @@ impl World {
         // request loads, nearest first (from the lock while the streaming is locked)
         let spos = self.stream_lock.unwrap_or(pos);
         let want = Self::wanted_loads(&self.rec_box, |id| self.loaded.contains_key(&id) || self.resident.contains_key(&id) || self.pending.contains(&id), spos, self.load_radius);
-        let max_inflight: usize = 12;
+        let max_inflight: usize = std::env::var("MCLA_STREAM_INFLIGHT")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(12);
+        // shortcut: 12 concurrent decodes per frame; tune with MCLA_STREAM_INFLIGHT on slow storage.
         for (_, id) in want.into_iter().take(max_inflight.saturating_sub(self.pending.len())) {
             self.pending.insert(id);
             let path = self.assets.path(&self.index.sectors[id].file);
@@ -2045,7 +2049,7 @@ impl World {
                     cs.geo = Some(prepare_geo(std::mem::take(&mut cs.batches)));
                     cs
                 });
-                let _ = tx.send(r);
+                let _ = tx.send((id, r));
             });
         }
         crate::ticktimes::pt("world: requests");
@@ -2056,13 +2060,11 @@ impl World {
         while budget_ms > 0.0 {
             let Ok(r) = self.rx.try_recv() else { break };
             match r {
-                Ok(cs) if cs.id >= FAR_ID => {
-                    let id = cs.id;
+                (id, Ok(mut cs)) if id >= FAR_ID => {
                     let gs = self.upload(gpu, cs);
                     self.far_hidden.insert(id, gs);
                 }
-                Ok(cs) if cs.id >= SET_ID => {
-                    let id = cs.id;
+                (id, Ok(mut cs)) if id >= SET_ID => {
                     let col = cs.collision.clone();
                     let mut mn = Vec3::splat(f32::INFINITY);
                     let mut mx = Vec3::splat(f32::NEG_INFINITY);
@@ -2083,10 +2085,9 @@ impl World {
                     }
                     self.set_collider.sectors.insert(id, SectorMesh::build(col));
                 }
-                Ok(mut cs) => {
-                    self.pending.remove(&cs.id);
-                    if Self::lod_dist(&self.rec_box[cs.id], spos) <= self.unload_radius {
-                        let id = cs.id;
+                (id, Ok(mut cs)) => {
+                    self.pending.remove(&id);
+                    if Self::lod_dist(&self.rec_box[id], spos) <= self.unload_radius {
                         let col = std::mem::take(&mut cs.collision);
                         let mats = std::mem::take(&mut cs.collision_mat);
                         let tu = std::time::Instant::now();
@@ -2104,7 +2105,10 @@ impl World {
                         n_up += 1;
                     }
                 }
-                Err(e) => log::warn!("sector load failed: {:#}", e),
+                (id, Err(e)) => {
+                    self.pending.remove(&id);
+                    log::warn!("sector load failed: {:#}", e);
+                }
             }
             if t0.elapsed().as_secs_f32() * 1000.0 > budget_ms {
                 break;
@@ -2172,8 +2176,12 @@ impl World {
                 }
             }
         }
-        // (what the sectors just dropped leave in the texture cache: this much stays for a quick return)
-        const IDLE_TEXTURES: u64 = 512 << 20;
+        let idle_textures: u64 = std::env::var("MCLA_TEX_IDLE_MB")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .map(|m| m << 20)
+            .unwrap_or(512 << 20);
+        // shortcut: 512 MB of idle textures kept for quick re-return; tune with MCLA_TEX_IDLE_MB.
         self.stats_sectors = (n_in, n_held);
         // (and once a second: what only the bind group cache holds - a gone car's licence plate, a freed model's maps - waited
         // for the next sector to drop, which a standing or circling player may not drop for minutes. MCLA_TRIM_OLD=1: drops only)
@@ -2202,7 +2210,7 @@ impl World {
             crate::ticktimes::pt("world: drops");
         }
         if trim {
-            gpu.trim_textures(IDLE_TEXTURES);
+            gpu.trim_textures(idle_textures);
             self.last_trim = std::time::Instant::now();
             crate::ticktimes::pt("world: trim");
         }
@@ -2314,8 +2322,9 @@ impl World {
     /// Load an interior set in the background.
     pub fn request_set(&self, k: usize, path: PathBuf) {
         let tx = self.tx.clone();
+        let id = SET_ID + k;
         std::thread::spawn(move || {
-            let _ = tx.send(decode_set(SET_ID + k, &path));
+            let _ = tx.send((id, decode_set(id, &path)));
         });
     }
 

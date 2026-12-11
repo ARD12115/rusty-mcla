@@ -1457,7 +1457,42 @@ fn memory_hints() -> wgpu::MemoryHints {
             }
             _ => wgpu::MemoryHints::Performance,
         },
-        None => wgpu::MemoryHints::Performance,
+        None => wgpu::MemoryHints::MemoryUsage,
+    }
+}
+
+#[cfg(test)]
+mod memory_hints_tests {
+    use super::*;
+
+    #[test]
+    fn default_is_memory_usage() {
+        std::env::remove_var("MCLA_MEM_BLOCK_MB");
+        assert!(matches!(memory_hints(), wgpu::MemoryHints::MemoryUsage));
+    }
+
+    #[test]
+    fn env_usage_is_memory_usage() {
+        std::env::set_var("MCLA_MEM_BLOCK_MB", "usage");
+        assert!(matches!(memory_hints(), wgpu::MemoryHints::MemoryUsage));
+        std::env::remove_var("MCLA_MEM_BLOCK_MB");
+    }
+
+    #[test]
+    fn env_number_is_manual() {
+        std::env::set_var("MCLA_MEM_BLOCK_MB", "32");
+        assert!(matches!(
+            memory_hints(),
+            wgpu::MemoryHints::Manual { .. }
+        ));
+        std::env::remove_var("MCLA_MEM_BLOCK_MB");
+    }
+
+    #[test]
+    fn env_invalid_is_performance() {
+        std::env::set_var("MCLA_MEM_BLOCK_MB", "notanumber");
+        assert!(matches!(memory_hints(), wgpu::MemoryHints::Performance));
+        std::env::remove_var("MCLA_MEM_BLOCK_MB");
     }
 }
 
